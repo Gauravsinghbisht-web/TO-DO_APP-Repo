@@ -11,7 +11,6 @@ import 'profile_screen.dart';
 import 'statistics_screen.dart';
 
 enum _TaskStatus { pending, done }
-
 enum _TaskPriority { high, medium, low }
 
 class _TaskItem {
@@ -140,7 +139,6 @@ class _TasksScreenState extends State<TasksScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
 
     final visible = _visibleTasks;
 

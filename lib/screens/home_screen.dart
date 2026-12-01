@@ -980,6 +980,9 @@ class _TaskCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final cardColor = theme.brightness == Brightness.dark
+        ? const Color(0xFF292537)
+        : Colors.white;
 
     final priorityText =
         '${task.priority.name[0].toUpperCase()}${task.priority.name.substring(1)} Priority';
@@ -997,7 +1000,7 @@ class _TaskCard extends StatelessWidget {
     return Container(
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerLow,
+        color: cardColor,
         borderRadius: BorderRadius.circular(24),
         border: Border.all(
           color: scheme.outlineVariant.withValues(alpha: 0.35),
@@ -1198,7 +1201,7 @@ class _StreakReminderCard extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: scheme.secondaryContainer,
+        color: theme.cardTheme.color ?? scheme.surfaceContainerLow,
         borderRadius: BorderRadius.circular(24),
       ),
       child: Row(
@@ -1212,7 +1215,7 @@ class _StreakReminderCard extends StatelessWidget {
             ),
             child: Icon(
               Icons.workspace_premium_outlined,
-              color: scheme.onSecondaryContainer,
+              color: scheme.primary,
               size: 30,
             ),
           ),
@@ -1224,14 +1227,14 @@ class _StreakReminderCard extends StatelessWidget {
                 Text(
                   'Almost there!',
                   style: theme.textTheme.titleLarge?.copyWith(
-                    color: scheme.onSecondaryContainer,
+                    color: scheme.onSurface,
                   ),
                 ),
                 const SizedBox(height: 3),
                 Text(
                   'Finish 2 more tasks to preserve your 6-day streak.',
                   style: theme.textTheme.bodyMedium?.copyWith(
-                    color: scheme.onSecondaryContainer,
+                    color: scheme.onSurfaceVariant,
                   ),
                 ),
               ],
