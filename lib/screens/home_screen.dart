@@ -24,6 +24,7 @@ class _HomeScreenState extends State<HomeScreen> {
   final _searchController = TextEditingController();
   int _selectedTab = 0;
   int _selectedFilter = 0;
+  int? _selectedMetricFilter;
   bool _searchOpen = false;
 
   List<Task> get _tasks => context.watch<TaskProvider>().tasks;
@@ -130,7 +131,14 @@ class _HomeScreenState extends State<HomeScreen> {
         _ => true,
       };
 
-      return matchesSearch && matchesFilter;
+      final matchesMetricFilter = switch (_selectedMetricFilter) {
+        0 => task.priority == TaskPriority.high && !task.isCompleted,
+        1 => !task.isCompleted,
+        2 => task.isCompleted,
+        _ => true,
+      };
+
+      return matchesSearch && matchesFilter && matchesMetricFilter;
     }).toList();
 
     return LayoutBuilder(
@@ -177,6 +185,14 @@ class _HomeScreenState extends State<HomeScreen> {
                             !task.isCompleted,
                       )
                       .length,
+                  selectedMetricFilter: _selectedMetricFilter,
+                  onMetricSelected: (index) {
+                    setState(() {
+                      _selectedMetricFilter =
+                          _selectedMetricFilter == index ? null : index;
+                      _selectedFilter = 0;
+                    });
+                  },
                 ),
                 const SizedBox(height: 20),
                 _FilterRow(
@@ -233,7 +249,10 @@ class _HomeScreenState extends State<HomeScreen> {
                         ? _addTask
                         : () {
                             _searchController.clear();
-                            setState(() => _selectedFilter = 0);
+                            setState(() {
+                              _selectedFilter = 0;
+                              _selectedMetricFilter = null;
+                            });
                           },
                   )
                 else
@@ -677,12 +696,16 @@ class _DailyProgressCard extends StatelessWidget {
     required this.pendingCount,
     required this.totalCount,
     required this.highPriorityCount,
+    required this.selectedMetricFilter,
+    required this.onMetricSelected,
   });
 
   final int completedCount;
   final int pendingCount;
   final int totalCount;
   final int highPriorityCount;
+  final int? selectedMetricFilter;
+  final ValueChanged<int> onMetricSelected;
 
   @override
   Widget build(BuildContext context) {
@@ -775,6 +798,8 @@ class _DailyProgressCard extends StatelessWidget {
                   label: 'Priority',
                   icon: Icons.local_fire_department_rounded,
                   iconColor: scheme.error,
+                  isSelected: selectedMetricFilter == 0,
+                  onTap: () => onMetricSelected(0),
                 ),
               ),
               const SizedBox(width: 10),
@@ -784,6 +809,8 @@ class _DailyProgressCard extends StatelessWidget {
                   label: 'Pending',
                   icon: Icons.hourglass_top_rounded,
                   iconColor: scheme.primary,
+                  isSelected: selectedMetricFilter == 1,
+                  onTap: () => onMetricSelected(1),
                 ),
               ),
               const SizedBox(width: 10),
@@ -793,6 +820,8 @@ class _DailyProgressCard extends StatelessWidget {
                   label: 'Done',
                   icon: Icons.check_circle_outline_rounded,
                   iconColor: Colors.green.shade600,
+                  isSelected: selectedMetricFilter == 2,
+                  onTap: () => onMetricSelected(2),
                 ),
               ),
             ],
@@ -809,62 +838,76 @@ class _MetricTile extends StatelessWidget {
     required this.label,
     required this.icon,
     required this.iconColor,
+    required this.isSelected,
+    required this.onTap,
   });
 
   final String value;
   final String label;
   final IconData icon;
   final Color iconColor;
+  final bool isSelected;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
 
-    return Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: 9,
-        vertical: 10,
-      ),
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainer,
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
         borderRadius: BorderRadius.circular(18),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 34,
-            height: 34,
-            decoration: BoxDecoration(
-              color: iconColor.withValues(alpha: 0.14),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Icon(
-              icon,
-              color: iconColor,
-              size: 20,
-            ),
+        child: Container(
+          padding: const EdgeInsets.symmetric(
+            horizontal: 9,
+            vertical: 10,
           ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  value,
-                  style: Theme.of(context).textTheme.titleLarge,
-                ),
-                Text(
-                  label,
-                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
-            ),
+          decoration: BoxDecoration(
+            color: scheme.surfaceContainer,
+            borderRadius: BorderRadius.circular(18),
+            border: isSelected
+                ? Border.all(color: scheme.primary, width: 1.5)
+                : null,
           ),
-        ],
+          child: Row(
+            children: [
+              Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  color: iconColor.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Icon(
+                  icon,
+                  color: iconColor,
+                  size: 20,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      value,
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                    Text(
+                      label,
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                          ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

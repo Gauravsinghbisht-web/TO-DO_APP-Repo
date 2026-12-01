@@ -1421,12 +1421,13 @@ class _WhiteCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     final colors = Theme.of(context).colorScheme;
 
     return Container(
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
-        color: colors.surface,
+        color: theme.cardTheme.color ?? colors.surfaceContainerLow,
         borderRadius: BorderRadius.circular(22),
         boxShadow: [
           BoxShadow(

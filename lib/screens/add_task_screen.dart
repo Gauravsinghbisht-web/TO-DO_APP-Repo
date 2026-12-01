@@ -599,7 +599,7 @@ class _TaskDetailsCard extends StatelessWidget {
                   context,
                 ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w600),
                 decoration: const InputDecoration(
-                  hintText: 'What needs to be done?',
+                  hintText: 'Add New Task',
                   filled: false,
                   contentPadding: EdgeInsets.symmetric(vertical: 10),
                   border: InputBorder.none,
