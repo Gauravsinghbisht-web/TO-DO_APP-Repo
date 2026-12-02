@@ -1,4 +1,6 @@
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../data/models/task.dart';
@@ -24,13 +26,25 @@ class _HomeScreenState extends State<HomeScreen> {
   final _searchController = TextEditingController();
   int _selectedTab = 0;
   int _selectedFilter = 0;
-  int? _selectedMetricFilter;
   bool _searchOpen = false;
+  Timer? _notificationRefreshTimer;
 
   List<Task> get _tasks => context.watch<TaskProvider>().tasks;
 
   @override
+  void initState() {
+    super.initState();
+    _notificationRefreshTimer = Timer.periodic(
+      const Duration(seconds: 30),
+      (_) {
+        if (mounted) setState(() {});
+      },
+    );
+  }
+
+  @override
   void dispose() {
+    _notificationRefreshTimer?.cancel();
     _searchController.dispose();
     super.dispose();
   }
@@ -53,6 +67,11 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final pendingNotificationCount = context
+        .watch<TaskProvider>()
+        .tasks
+        .where((task) => task.isReminderDue)
+        .length;
     final titles = [
       'Home',
       'Tasks',
@@ -66,6 +85,7 @@ class _HomeScreenState extends State<HomeScreen> {
         child: Column(
           children: [
             _DashboardAppBar(
+              pendingNotificationCount: pendingNotificationCount,
               searchOpen: _searchOpen,
               onSearchToggle: () => setState(() {
                 _searchOpen = !_searchOpen;
@@ -89,6 +109,8 @@ class _HomeScreenState extends State<HomeScreen> {
               onPressed: _addTask,
               icon: const Icon(Icons.add_rounded),
               label: const Text('Add Task'),
+              backgroundColor: const Color(0xFF263B8F),
+              foregroundColor: Colors.white,
               elevation: 5,
             )
           : null,
@@ -131,14 +153,7 @@ class _HomeScreenState extends State<HomeScreen> {
         _ => true,
       };
 
-      final matchesMetricFilter = switch (_selectedMetricFilter) {
-        0 => task.priority == TaskPriority.high && !task.isCompleted,
-        1 => !task.isCompleted,
-        2 => task.isCompleted,
-        _ => true,
-      };
-
-      return matchesSearch && matchesFilter && matchesMetricFilter;
+      return matchesSearch && matchesFilter;
     }).toList();
 
     return LayoutBuilder(
@@ -185,14 +200,6 @@ class _HomeScreenState extends State<HomeScreen> {
                             !task.isCompleted,
                       )
                       .length,
-                  selectedMetricFilter: _selectedMetricFilter,
-                  onMetricSelected: (index) {
-                    setState(() {
-                      _selectedMetricFilter =
-                          _selectedMetricFilter == index ? null : index;
-                      _selectedFilter = 0;
-                    });
-                  },
                 ),
                 const SizedBox(height: 20),
                 _FilterRow(
@@ -249,10 +256,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         ? _addTask
                         : () {
                             _searchController.clear();
-                            setState(() {
-                              _selectedFilter = 0;
-                              _selectedMetricFilter = null;
-                            });
+                            setState(() => _selectedFilter = 0);
                           },
                   )
                 else
@@ -451,12 +455,14 @@ class _HomeScreenState extends State<HomeScreen> {
 
 class _DashboardAppBar extends StatelessWidget {
   const _DashboardAppBar({
+    required this.pendingNotificationCount,
     required this.searchOpen,
     required this.onSearchToggle,
     required this.onNotifications,
     required this.onProfile,
   });
 
+  final int pendingNotificationCount;
   final bool searchOpen;
   final VoidCallback onSearchToggle;
   final VoidCallback onNotifications;
@@ -521,8 +527,18 @@ class _DashboardAppBar extends StatelessWidget {
             ),
             IconButton(
               onPressed: onNotifications,
-              tooltip: 'Notifications',
-              icon: const Icon(Icons.notifications_none_rounded),
+              tooltip: pendingNotificationCount == 0
+                  ? 'Notifications'
+                  : '$pendingNotificationCount task reminders due',
+              icon: Badge(
+                isLabelVisible: pendingNotificationCount > 0,
+                label: Text('$pendingNotificationCount'),
+                child: Icon(
+                  pendingNotificationCount > 0
+                      ? Icons.notifications_active_rounded
+                      : Icons.notifications_none_rounded,
+                ),
+              ),
             ),
             const SizedBox(width: 4),
             GestureDetector(
@@ -633,24 +649,24 @@ class _ProfileAvatar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final colors = Theme.of(context).colorScheme;
 
     return Container(
       padding: const EdgeInsets.all(2),
       decoration: BoxDecoration(
-        color: scheme.primaryContainer,
+        color: colors.primaryContainer,
         shape: BoxShape.circle,
       ),
       child: CircleAvatar(
         radius: radius,
-        backgroundColor: scheme.surfaceContainerHighest,
+        backgroundColor: colors.surfaceContainerHighest,
         child: ClipOval(
           child: _profileImage(
             photoUrl,
             width: radius * 2,
             height: radius * 2,
             fallback: 'assets/stitch/taskflow/images/alexa-dashboard.jpg',
-            fallbackColor: scheme.onSurfaceVariant,
+            fallbackColor: colors.onSurfaceVariant,
           ),
         ),
       ),
@@ -696,16 +712,12 @@ class _DailyProgressCard extends StatelessWidget {
     required this.pendingCount,
     required this.totalCount,
     required this.highPriorityCount,
-    required this.selectedMetricFilter,
-    required this.onMetricSelected,
   });
 
   final int completedCount;
   final int pendingCount;
   final int totalCount;
   final int highPriorityCount;
-  final int? selectedMetricFilter;
-  final ValueChanged<int> onMetricSelected;
 
   @override
   Widget build(BuildContext context) {
@@ -798,8 +810,6 @@ class _DailyProgressCard extends StatelessWidget {
                   label: 'Priority',
                   icon: Icons.local_fire_department_rounded,
                   iconColor: scheme.error,
-                  isSelected: selectedMetricFilter == 0,
-                  onTap: () => onMetricSelected(0),
                 ),
               ),
               const SizedBox(width: 10),
@@ -809,8 +819,6 @@ class _DailyProgressCard extends StatelessWidget {
                   label: 'Pending',
                   icon: Icons.hourglass_top_rounded,
                   iconColor: scheme.primary,
-                  isSelected: selectedMetricFilter == 1,
-                  onTap: () => onMetricSelected(1),
                 ),
               ),
               const SizedBox(width: 10),
@@ -820,8 +828,6 @@ class _DailyProgressCard extends StatelessWidget {
                   label: 'Done',
                   icon: Icons.check_circle_outline_rounded,
                   iconColor: Colors.green.shade600,
-                  isSelected: selectedMetricFilter == 2,
-                  onTap: () => onMetricSelected(2),
                 ),
               ),
             ],
@@ -838,76 +844,62 @@ class _MetricTile extends StatelessWidget {
     required this.label,
     required this.icon,
     required this.iconColor,
-    required this.isSelected,
-    required this.onTap,
   });
 
   final String value;
   final String label;
   final IconData icon;
   final Color iconColor;
-  final bool isSelected;
-  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
 
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
+    return Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: 9,
+        vertical: 10,
+      ),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainer,
         borderRadius: BorderRadius.circular(18),
-        child: Container(
-          padding: const EdgeInsets.symmetric(
-            horizontal: 9,
-            vertical: 10,
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 34,
+            height: 34,
+            decoration: BoxDecoration(
+              color: iconColor.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Icon(
+              icon,
+              color: iconColor,
+              size: 20,
+            ),
           ),
-          decoration: BoxDecoration(
-            color: scheme.surfaceContainer,
-            borderRadius: BorderRadius.circular(18),
-            border: isSelected
-                ? Border.all(color: scheme.primary, width: 1.5)
-                : null,
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  value,
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
+                Text(
+                  label,
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            ),
           ),
-          child: Row(
-            children: [
-              Container(
-                width: 34,
-                height: 34,
-                decoration: BoxDecoration(
-                  color: iconColor.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Icon(
-                  icon,
-                  color: iconColor,
-                  size: 20,
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      value,
-                      style: Theme.of(context).textTheme.titleLarge,
-                    ),
-                    Text(
-                      label,
-                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                            color: scheme.onSurfaceVariant,
-                          ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
+        ],
       ),
     );
   }
@@ -1023,9 +1015,6 @@ class _TaskCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final cardColor = theme.brightness == Brightness.dark
-        ? const Color(0xFF292537)
-        : Colors.white;
 
     final priorityText =
         '${task.priority.name[0].toUpperCase()}${task.priority.name.substring(1)} Priority';
@@ -1043,7 +1032,7 @@ class _TaskCard extends StatelessWidget {
     return Container(
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
-        color: cardColor,
+        color: scheme.surfaceContainerLow,
         borderRadius: BorderRadius.circular(24),
         border: Border.all(
           color: scheme.outlineVariant.withValues(alpha: 0.35),
@@ -1219,13 +1208,13 @@ class _CountBadge extends StatelessWidget {
         vertical: 5,
       ),
       decoration: ShapeDecoration(
-        color: scheme.primaryContainer,
+        color: const Color(0xFF263B8F),
         shape: const StadiumBorder(),
       ),
       child: Text(
         '$count Active',
         style: Theme.of(context).textTheme.labelMedium?.copyWith(
-              color: scheme.onPrimaryContainer,
+              color: Colors.white,
               fontWeight: FontWeight.w600,
             ),
       ),
@@ -1244,7 +1233,7 @@ class _StreakReminderCard extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: theme.cardTheme.color ?? scheme.surfaceContainerLow,
+        color: scheme.secondaryContainer,
         borderRadius: BorderRadius.circular(24),
       ),
       child: Row(
@@ -1258,7 +1247,7 @@ class _StreakReminderCard extends StatelessWidget {
             ),
             child: Icon(
               Icons.workspace_premium_outlined,
-              color: scheme.primary,
+              color: scheme.onSecondaryContainer,
               size: 30,
             ),
           ),
@@ -1270,14 +1259,14 @@ class _StreakReminderCard extends StatelessWidget {
                 Text(
                   'Almost there!',
                   style: theme.textTheme.titleLarge?.copyWith(
-                    color: scheme.onSurface,
+                    color: scheme.onSecondaryContainer,
                   ),
                 ),
                 const SizedBox(height: 3),
                 Text(
                   'Finish 2 more tasks to preserve your 6-day streak.',
                   style: theme.textTheme.bodyMedium?.copyWith(
-                    color: scheme.onSurfaceVariant,
+                    color: scheme.onSecondaryContainer,
                   ),
                 ),
               ],

@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
-import '../data/models/task.dart';
 import '../providers/task_provider.dart';
 
 /// In-app overview of task reminders scheduled on this device.
@@ -22,7 +21,7 @@ class NotificationScreen extends StatelessWidget {
               task.dueTime != null,
         )
         .toList()
-      ..sort((a, b) => _dueAt(a).compareTo(_dueAt(b)));
+      ..sort((a, b) => a.reminderAt!.compareTo(b.reminderAt!));
 
     return Scaffold(
       appBar: AppBar(
@@ -64,10 +63,8 @@ class NotificationScreen extends StatelessWidget {
                 separatorBuilder: (_, _) => const SizedBox(height: 10),
                 itemBuilder: (context, index) {
                   final task = tasks[index];
-                  final dueAt = _dueAt(task);
-                  final reminderAt = dueAt.subtract(
-                    Duration(minutes: task.reminderMinutesBefore),
-                  );
+                  final reminderAt = task.reminderAt!;
+                  final isDue = task.isReminderDue;
                   return Card(
                     child: ListTile(
                       leading: CircleAvatar(
@@ -79,21 +76,22 @@ class NotificationScreen extends StatelessWidget {
                       ),
                       title: Text(task.title),
                       subtitle: Text(
-                        '${_formatDate(reminderAt)} · ${_reminderLabel(task.reminderMinutesBefore)}',
+                        isDue
+                            ? 'Reminder due · ${_reminderLabel(task.reminderMinutesBefore)}'
+                            : 'Reminder at ${_formatDate(reminderAt)}',
                       ),
-                      isThreeLine: false,
+                      trailing: isDue
+                          ? Icon(
+                              Icons.notification_important_rounded,
+                              color: colors.error,
+                            )
+                          : null,
                     ),
                   );
                 },
               ),
       ),
     );
-  }
-
-  static DateTime _dueAt(Task task) {
-    final date = task.dueDate!;
-    final time = task.dueTime!;
-    return DateTime(date.year, date.month, date.day, time.hour, time.minute);
   }
 
   static String _formatDate(DateTime date) {

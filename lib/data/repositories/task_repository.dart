@@ -143,6 +143,7 @@ class TaskRepository {
     'parentTaskId': task.parentTaskId,
     'isCompleted': task.isCompleted,
     'subtasks': task.subtasks,
+    'attachments': task.attachments.map((item) => item.toMap()).toList(),
     'createdAt': task.createdAt.toIso8601String(),
   };
 
@@ -184,6 +185,10 @@ class TaskRepository {
       parentTaskId: map['parentTaskId'] as String?,
       isCompleted: map['isCompleted'] as bool? ?? false,
       subtasks: (map['subtasks'] as List? ?? const []).cast<String>(),
+      attachments: (map['attachments'] as List? ?? const [])
+          .whereType<Map>()
+          .map(TaskAttachment.fromMap)
+          .toList(),
       createdAt:
           DateTime.tryParse(map['createdAt'] as String? ?? '') ??
           DateTime.now(),

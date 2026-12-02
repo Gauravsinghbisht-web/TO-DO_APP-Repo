@@ -1,4 +1,11 @@
+import 'dart:typed_data';
+
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_storage/firebase_storage.dart' hide Task;
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 import '../data/models/task.dart';
 import '../providers/task_provider.dart';
@@ -47,6 +54,9 @@ class _AddTaskScreenState extends State<AddTaskScreen> {
   final _subtaskController = TextEditingController();
   final _subtasks = <_Subtask>[];
   final _categories = ['Work', 'Personal', 'Design', 'Fitness', 'Study'];
+  final _pendingAttachments = <_PendingAttachment>[];
+  final _attachments = <TaskAttachment>[];
+  late final String _draftTaskId;
   String _category = 'Work';
   TaskPriority _priority = TaskPriority.medium;
   DateTime _dueDate = DateUtils.dateOnly(DateTime.now());
@@ -54,11 +64,14 @@ class _AddTaskScreenState extends State<AddTaskScreen> {
   bool _reminderEnabled = true;
   TaskRecurrence _recurrenceType = TaskRecurrence.none;
   int _estimatedMinutes = 45;
+  bool _isSaving = false;
 
   @override
   void initState() {
     super.initState();
     final task = widget.taskToEdit;
+    _draftTaskId =
+        task?.id ?? DateTime.now().microsecondsSinceEpoch.toString();
     if (task != null) {
       _titleController.text = task.title;
       _descriptionController.text = task.description;
@@ -70,6 +83,7 @@ class _AddTaskScreenState extends State<AddTaskScreen> {
       _reminderEnabled = task.reminderEnabled;
       _recurrenceType = task.recurrenceType;
       _subtasks.addAll(task.subtasks.map(_Subtask.new));
+      _attachments.addAll(task.attachments);
     } else if (widget.initialDate != null) {
       _dueDate = DateUtils.dateOnly(widget.initialDate!);
     }
@@ -125,9 +139,15 @@ class _AddTaskScreenState extends State<AddTaskScreen> {
                           _TaskDetailsCard(
                             titleController: _titleController,
                             descriptionController: _descriptionController,
-                            onAddAttachment: () => _showMessage(
-                              'Attachments will be available later.',
-                            ),
+                            onAddAttachment: _showAttachmentOptions,
+                            attachmentNames: [
+                              ..._attachments.map(
+                                (attachment) => attachment.name,
+                              ),
+                              ..._pendingAttachments.map(
+                                (attachment) => attachment.name,
+                              ),
+                            ],
                           ),
                           const SizedBox(height: 20),
                           _SectionLabel(
@@ -244,12 +264,22 @@ class _AddTaskScreenState extends State<AddTaskScreen> {
                         SizedBox(
                           width: double.infinity,
                           child: FilledButton.icon(
-                            onPressed: _saveTask,
-                            icon: const Icon(Icons.check_rounded),
+                            onPressed: _isSaving ? null : _saveTask,
+                            icon: _isSaving
+                                ? const SizedBox(
+                                    width: 18,
+                                    height: 18,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : const Icon(Icons.check_rounded),
                             label: Text(
-                              widget.taskToEdit == null
-                                  ? 'Save Task'
-                                  : 'Save Changes',
+                              _isSaving
+                                  ? 'Saving task...'
+                                  : (widget.taskToEdit == null
+                                        ? 'Save Task'
+                                        : 'Save Changes'),
                             ),
                             style: FilledButton.styleFrom(
                               minimumSize: const Size.fromHeight(56),
@@ -339,12 +369,160 @@ class _AddTaskScreenState extends State<AddTaskScreen> {
     });
   }
 
+  Future<void> _showAttachmentOptions() async {
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: Wrap(
+          children: [
+            ListTile(
+              leading: const Icon(Icons.photo_library_outlined),
+              title: const Text('Choose from gallery'),
+              onTap: () => Navigator.pop(sheetContext, 'gallery'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.folder_open_rounded),
+              title: const Text('Choose image or document'),
+              onTap: () => Navigator.pop(sheetContext, 'files'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (!mounted || choice == null) return;
+
+    try {
+      if (choice == 'gallery') {
+        final images = await ImagePicker().pickMultiImage();
+        if (!mounted || images.isEmpty) return;
+        setState(() {
+          _pendingAttachments.addAll(
+            images.map(
+              (image) => _PendingAttachment(
+                name: image.name,
+                contentType: _contentTypeFor(image.name),
+                readBytes: image.readAsBytes,
+              ),
+            ),
+          );
+        });
+        return;
+      }
+
+      final result = await FilePicker.platform.pickFiles(
+        type: FileType.any,
+        allowMultiple: true,
+        withData: true,
+      );
+      if (!mounted || result == null) return;
+
+      final picked = result.files.where((file) => file.bytes != null).toList();
+      if (picked.isEmpty) {
+        _showMessage('Could not read the selected file. Please try again.');
+        return;
+      }
+      setState(() {
+        _pendingAttachments.addAll(
+          picked.map(
+            (file) => _PendingAttachment(
+              name: file.name,
+              contentType: _contentTypeFor(file.name),
+              readBytes: () async => file.bytes!,
+            ),
+          ),
+        );
+      });
+    } catch (_) {
+      if (mounted) {
+        _showMessage('Could not open the gallery or file manager.');
+      }
+    }
+  }
+
+  Future<bool> _uploadPendingAttachments(String taskId) async {
+    final userId = FirebaseAuth.instance.currentUser?.uid;
+    if (_pendingAttachments.isNotEmpty && userId == null) {
+      _showMessage('Sign in to upload task attachments.');
+      return false;
+    }
+
+    for (final attachment in List<_PendingAttachment>.of(
+      _pendingAttachments,
+    )) {
+      try {
+        final bytes = await attachment.readBytes();
+        if (bytes.length >= 25 * 1024 * 1024) {
+          _showMessage('${attachment.name} must be smaller than 25 MB.');
+          return false;
+        }
+        final safeName = attachment.name.replaceAll(
+          RegExp(r'[^a-zA-Z0-9._-]'),
+          '_',
+        );
+        final reference = FirebaseStorage.instance
+            .ref()
+            .child(
+              'users/$userId/tasks/$taskId/attachments/'
+              '${DateTime.now().microsecondsSinceEpoch}_$safeName',
+            );
+        final snapshot = await reference.putData(
+          bytes,
+          SettableMetadata(contentType: attachment.contentType),
+        );
+        final url = await snapshot.ref.getDownloadURL();
+        if (!mounted) return false;
+        setState(() {
+          _attachments.add(
+            TaskAttachment(
+              name: attachment.name,
+              url: url,
+              contentType: attachment.contentType,
+            ),
+          );
+          _pendingAttachments.remove(attachment);
+        });
+      } on FirebaseException catch (error) {
+        if (mounted) {
+          final message = switch (error.code) {
+            'unauthorized' =>
+              'Firebase Storage rules blocked this upload. Deploy the updated storage.rules file and try again.',
+            'unauthenticated' => 'Sign in again to upload attachments.',
+            'bucket-not-found' || 'no-default-bucket' =>
+              'Firebase Storage is not configured for this project.',
+            _ =>
+              'Could not upload ${attachment.name} (${error.code}). Check Firebase Storage and your connection.',
+          };
+          _showMessage(message);
+        }
+        return false;
+      } catch (_) {
+        if (mounted) {
+          _showMessage('Could not read ${attachment.name}. Please select it again.');
+        }
+        return false;
+      }
+    }
+    return true;
+  }
+
   Future<void> _saveTask() async {
+    if (_isSaving) return;
     if (!_formKey.currentState!.validate()) return;
     final provider = context.read<TaskProvider>();
     final hasNotificationPermission =
         !_reminderEnabled || await provider.requestReminderPermission();
     if (!mounted) return;
+    setState(() => _isSaving = true);
+    final existingTask = widget.taskToEdit;
+    final taskId = existingTask?.id ?? _draftTaskId;
+    final attachmentsUploaded = await _uploadPendingAttachments(taskId);
+    if (!mounted) return;
+    if (!attachmentsUploaded) {
+      setState(() => _isSaving = false);
+      return;
+    }
     final draft = TaskDraft(
       title: _titleController.text.trim(),
       description: _descriptionController.text.trim(),
@@ -357,9 +535,9 @@ class _AddTaskScreenState extends State<AddTaskScreen> {
       subtasks: _subtasks.map((item) => item.title).toList(),
       estimatedMinutes: _estimatedMinutes,
     );
-    final existingTask = widget.taskToEdit;
     final task = existingTask == null
         ? Task(
+            id: taskId,
             title: draft.title,
             description: draft.description,
             category: draft.category,
@@ -367,10 +545,11 @@ class _AddTaskScreenState extends State<AddTaskScreen> {
             dueDate: draft.dueDate,
             dueTime: draft.dueTime,
             reminderEnabled: draft.reminderEnabled,
-            reminderMinutesBefore: existingTask?.reminderMinutesBefore ?? 15,
+            reminderMinutesBefore: 15,
             recurrenceType: draft.recurrenceType,
             recurrenceDayOfMonth: draft.dueDate.day,
             subtasks: draft.subtasks,
+            attachments: _attachments,
           )
         : existingTask.copyWith(
             title: draft.title,
@@ -383,12 +562,14 @@ class _AddTaskScreenState extends State<AddTaskScreen> {
             recurrenceType: draft.recurrenceType,
             recurrenceDayOfMonth: draft.dueDate.day,
             subtasks: draft.subtasks,
+            attachments: _attachments,
           );
     final saved = existingTask == null
         ? await provider.addTask(task)
         : await provider.updateTask(task);
     if (!mounted) return;
     if (!saved) {
+      setState(() => _isSaving = false);
       _showMessage(
         provider.errorMessage ??
             'We could not save this task. Please try again.',
@@ -550,11 +731,13 @@ class _TaskDetailsCard extends StatelessWidget {
     required this.titleController,
     required this.descriptionController,
     required this.onAddAttachment,
+    required this.attachmentNames,
   });
 
   final TextEditingController titleController;
   final TextEditingController descriptionController;
   final VoidCallback onAddAttachment;
+  final List<String> attachmentNames;
 
   @override
   Widget build(BuildContext context) => Container(
@@ -643,13 +826,18 @@ class _TaskDetailsCard extends StatelessWidget {
             padding: const EdgeInsets.only(left: 38, top: 4),
             child: Row(
               children: [
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(9),
-                  child: Image.asset(
-                    'assets/stitch/taskflow/images/scandinavian-desk.jpg',
-                    width: 42,
-                    height: 42,
-                    fit: BoxFit.cover,
+                Container(
+                  width: 42,
+                  height: 42,
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                    borderRadius: BorderRadius.circular(9),
+                  ),
+                  child: Icon(
+                    attachmentNames.isEmpty
+                        ? Icons.add_photo_alternate_outlined
+                        : Icons.attach_file_rounded,
+                    color: Theme.of(context).colorScheme.primary,
                   ),
                 ),
                 const SizedBox(width: 10),
@@ -658,13 +846,17 @@ class _TaskDetailsCard extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'TaskFlow 2.0 Sprint Workspace',
+                        attachmentNames.isEmpty
+                            ? 'TaskFlow 2.0 Sprint Workspace'
+                            : attachmentNames.first,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: Theme.of(context).textTheme.labelLarge,
                       ),
                       Text(
-                        'Connected to Design System Board',
+                        attachmentNames.isEmpty
+                            ? 'Tap to add an image or document'
+                            : '${attachmentNames.length} attachment${attachmentNames.length == 1 ? '' : 's'} | Tap to add more',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: Theme.of(context).textTheme.labelSmall?.copyWith(
@@ -1139,4 +1331,39 @@ class _EstimateCard extends StatelessWidget {
       ],
     ),
   );
+}
+
+class _PendingAttachment {
+  const _PendingAttachment({
+    required this.name,
+    required this.contentType,
+    required this.readBytes,
+  });
+
+  final String name;
+  final String contentType;
+  final Future<Uint8List> Function() readBytes;
+}
+
+String _contentTypeFor(String fileName) {
+  final extension = fileName.split('.').last.toLowerCase();
+  return switch (extension) {
+    'jpg' || 'jpeg' => 'image/jpeg',
+    'png' => 'image/png',
+    'gif' => 'image/gif',
+    'webp' => 'image/webp',
+    'heic' => 'image/heic',
+    'pdf' => 'application/pdf',
+    'doc' => 'application/msword',
+    'docx' =>
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    'xls' => 'application/vnd.ms-excel',
+    'xlsx' =>
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    'ppt' => 'application/vnd.ms-powerpoint',
+    'pptx' =>
+      'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    'txt' => 'text/plain',
+    _ => 'application/octet-stream',
+  };
 }

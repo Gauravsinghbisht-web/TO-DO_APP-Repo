@@ -110,6 +110,7 @@ class FirestoreService {
       'parentTaskId': task.parentTaskId,
       'isCompleted': task.isCompleted,
       'subtasks': task.subtasks,
+      'attachments': task.attachments.map((item) => item.toMap()).toList(),
       'createdAt': Timestamp.fromDate(task.createdAt),
       'updatedAt': FieldValue.serverTimestamp(),
     };
@@ -171,6 +172,10 @@ class FirestoreService {
       isCompleted: data['isCompleted'] as bool? ?? false,
       subtasks: (data['subtasks'] as List<dynamic>? ?? [])
           .map((item) => item.toString())
+          .toList(),
+      attachments: (data['attachments'] as List<dynamic>? ?? [])
+          .whereType<Map>()
+          .map(TaskAttachment.fromMap)
           .toList(),
       createdAt: createdAt,
     );
